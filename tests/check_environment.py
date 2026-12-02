@@ -81,6 +81,14 @@ with tempfile.TemporaryDirectory() as directory:
     print("PASS ARC prototype: known-answer test with sanitizers", flush=True)
 
     run(
+        "g++", "-std=c++26", "-O2", "-Wall", "-Wextra", "-Wpedantic",
+        "-fsanitize=address,undefined", "-I", str(repository / "src"),
+        str(repository / "tests/test_arc.cpp"), "-o", "test_arc_sim",
+    )
+    assert "all checks passed" in run("./test_arc_sim")
+    print("PASS simulator ARC: known-answer test with sanitizers", flush=True)
+
+    run(
         "g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Wpedantic",
         "-fsanitize=address,undefined",
         str(repository / "prototypes/arc/replay_arc.cpp"), "-o", "replay_arc",

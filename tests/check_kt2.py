@@ -10,7 +10,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "tests/data"
 COUNTERS = ("list_inserts", "list_removes", "scanned", "metadata_writes", "evictions")
-EVICTIONS = {4: "2", 6: "3"}
+EVICTIONS = {"lru": {4: "2", 6: "3"}, "sieve": {4: "2", 6: "3"}, "arc": {4: "2", 6: "1"}}
 
 
 def run(command, log, cwd):
@@ -27,7 +27,7 @@ def basic_operations(rows, policy):
         expected = list(csv.DictReader(stream))
     for row, fixture in zip(rows, expected, strict=True):
         request = int(fixture["request"])
-        victim = EVICTIONS.get(request, "")
+        victim = EVICTIONS[policy].get(request, "")
         want = {
             "request": str(request),
             "object": fixture["object"],
@@ -36,7 +36,7 @@ def basic_operations(rows, policy):
             "list_inserts": fixture[f"{policy}_list_insert"],
             "list_removes": fixture[f"{policy}_list_remove"],
             "scanned": fixture.get(f"{policy}_scan", "0"),
-            "metadata_writes": fixture.get(f"{policy}_bit_write", "0"),
+            "metadata_writes": fixture.get(f"{policy}_bit_write") or fixture.get(f"{policy}_target_write", "0"),
             "evictions": str(int(bool(victim))),
         }
         if row != want:
@@ -67,12 +67,12 @@ def check(binary, name, capacity, policy, expected_misses, output, cwd):
 
 def main():
     parser = argparse.ArgumentParser(description="Replay the two short KT2 cache checks in Docker")
-    parser.add_argument("--policy", choices=("lru", "sieve"), default="lru")
+    parser.add_argument("--policy", choices=("lru", "sieve", "arc"), default="lru")
     parser.add_argument("--cache-class", help="C++ type from src/<policy>.hpp, constructed with capacity")
     parser.add_argument("--output", type=Path, help="directory for logs and the summary CSV")
     args = parser.parse_args()
     policy = args.policy
-    cache_class = args.cache_class or {"lru": "LruCache", "sieve": "SieveCache"}[policy]
+    cache_class = args.cache_class or {"lru": "LruCache", "sieve": "SieveCache", "arc": "ArcCache"}[policy]
     output = (args.output or ROOT / "nis/checkpoints/02-results" / policy).resolve()
     output.mkdir(parents=True, exist_ok=True)
     summary = output / "summary.csv"
@@ -86,7 +86,7 @@ def main():
              ROOT / "tests/replay_kt2.cpp", "-o", binary], output / "compile.log", directory)
         rows = [
             check(binary, "basic", 2, policy, 4, output, directory),
-            check(binary, "order", 3, policy, {"lru": 4, "sieve": 5}[policy], output, directory),
+            check(binary, "order", 3, policy, {"lru": 4, "sieve": 5, "arc": 4}[policy], output, directory),
         ]
     with summary.open("w", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=list(rows[0]), lineterminator="\n")
