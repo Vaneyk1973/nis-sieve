@@ -2,4 +2,6 @@
 /build/
 /result/
 /_build
+/compile_commands.json
+/.cache
 __pycache__/
