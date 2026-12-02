@@ -1,0 +1,4 @@
+option('reference_tests', type: 'boolean', value: false,
+       description: 'Compare KT2 fixtures with cachesim (requires EXACT counters)')
+option('large_trace_tests', type: 'boolean', value: false,
+       description: 'Replay the downloaded 10M-request traces against saved reference counts')

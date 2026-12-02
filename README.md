@@ -11,15 +11,34 @@
 - [nis/project.md](nis/project.md): что делаем и какие приняли упрощения
 - [nis/experiment-plan.md](nis/experiment-plan.md): план эксперимента
 - [nis/checkpoints/01.md](nis/checkpoints/01.md): отчёт по КТ1
+- [nis/checkpoints/02.md](nis/checkpoints/02.md): отчёт по КТ2 и результаты прогона SIEVE
 - [nis/checkpoints/01-results](nis/checkpoints/01-results): сохранённые результаты проверок
-- [prototypes/arc](prototypes/arc): прототип ARC и его тесты
-- [tests](tests): сценарии проверок и маленькие входы
+- [src](src): симулятор `nis-sieve`, драйверы трейсов и реализации SIEVE, LRU и ARC
+- [tests](tests): модульные тесты, сценарии сверок и маленькие входы
+- [prototypes/arc](prototypes/arc): отдельный прототип ARC для экспериментов КТ1
 
-Симулятора и своих SIEVE и LRU пока нет.
+Реализованы SIEVE, LRU и ARC на общем интерфейсе. Один исполняемый файл поддерживает все три политики.
 
 ## Запуск
 
-Нужен Docker, при первой сборке ещё сеть. Команды запускаются из корня репозитория.
+### Локальная сборка
+
+Нужны компилятор с поддержкой `-std=c++26`, Meson, Ninja и Python 3 (в Nix: `nix-shell`). Команды запускаются из корня репозитория.
+
+```sh
+meson setup build
+meson compile -C build
+meson test -C build --print-errorlogs
+./build/src/nis-sieve text sieve tests/data/basic.txt 2
+```
+
+`meson test` запускает модульный тест ARC и короткие прогоны всех трёх политик на текстовых и бинарных входах. Docker, `cachesim` и сеть для этих тестов не нужны; сохранённые результаты в `nis/checkpoints/` не меняются.
+
+Синтаксис симулятора: `nis-sieve text POLICY TRACE CAPACITY` и `nis-sieve binary POLICY TRACE CAPACITY...`. В режиме `text` CSV содержит строку на запрос, в `binary` — строку со сводными счётчиками на каждый размер кэша. `POLICY` — `sieve`, `lru` или `arc`.
+
+### Docker для сверок с эталоном
+
+При первой сборке образа нужна сеть.
 
 ```sh
 docker build -t nis-sieve:dev .
@@ -36,17 +55,43 @@ docker run --rm -it --user "$(id -u):$(id -g)" \
 
 ## Проверки
 
-### Быстрая
+### Сквозной прогон КТ2
 
-Сеть не нужна. В конце печатает `ALL CHECKS PASSED`.
+Проверка читает короткий трейс, запускает политику, сохраняет счётчики по запросам и сверяет число запросов и промахов с `libCacheSim`. `basic.txt` при размере кэша 2 дополнительно сверяется с [журналом операций](tests/data/basic-operations.csv), включая ID вытесненных объектов. `order.txt` при размере кэша 3 проверяет случай, где LRU и SIEVE дают разные результаты. Оба прогона однопоточные, без прогрева, размер кэша задан числом объектов.
+
+В Docker-оболочке из раздела [«Запуск»](#запуск):
 
 ```sh
-docker run --rm --network none --user "$(id -u):$(id -g)" \
-  --mount "type=bind,src=$PWD,dst=/workspace,readonly" \
-  nis-sieve:dev python3 tests/check_environment.py
+meson setup build/kt2-reference -Dreference_tests=true -Dbuildtype=debugoptimized \
+  -Db_sanitize=address,undefined -Dcpp_link_args=-no-pie
+meson test -C build/kt2-reference --print-errorlogs kt2-reference-sieve
 ```
 
-Проверяет версии и сборку через Meson, запускает `cachesim` на входах с известным ответом, собирает и тестирует прототип ARC, проверяет отказ на плохих входах и загрузку начала трейса.
+Для LRU и ARC запустите `kt2-reference-lru` и `kt2-reference-arc`. Чтобы проверить все три политики, укажите `--suite kt2-reference` вместо имени теста. Новые результаты сохраняются в `build/kt2-reference/tests/kt2-results/<policy>/`. В `*-requests.csv` записываются счётчики на каждый запрос, в `*-reference.log` вывод эталона, в `summary.csv` сводка успешного прогона. [Результаты КТ2](nis/checkpoints/02-results) остаются неизменными. Идентификаторы вытесненных объектов восстанавливаются независимыми повторами коротких префиксов без изменения счётчиков основного запуска. Драйвер принимает до 64 запросов.
+
+### Политики симулятора на больших трейсах
+
+Прогоняет политику из `src/` на первых 10 млн запросов `meta_reag`, `cluster10` и `wiki_2019t` при тех же шести размерах кэша, что и в [проверке трёх трейсов](#три-больших-трейса), и сверяет число промахов с сохранёнными запусками `cachesim` из [large-traces](nis/checkpoints/01-results/large-traces). Нужны файлы в `data/`, их скачивает `check_large_traces.py`. Сеть не нужна.
+
+```sh
+meson setup build/kt2-large -Dlarge_trace_tests=true -Dbuildtype=release
+meson test -C build/kt2-large --print-errorlogs kt2-large-arc
+```
+
+Результаты со всеми счётчиками пишутся в `build/kt2-large/tests/kt2-large-results/arc/results.csv`. Для LRU и SIEVE запустите `kt2-large-lru` и `kt2-large-sieve`, для всех трёх — `--suite kt2-large`.
+
+### Быстрая
+
+В Docker-оболочке, без сети:
+
+```sh
+meson setup build/sanitized -Dbuildtype=debugoptimized \
+  -Db_sanitize=address,undefined -Dcpp_link_args=-no-pie
+meson test -C build/sanitized --print-errorlogs
+meson compile -C build/sanitized check-environment
+```
+
+Первая проверка запускает автономные тесты симулятора под ASan и UBSan. Цель `check-environment` дополнительно проверяет версии в образе, запускает `cachesim` на входах с известным ответом, тестирует прототип ARC и проверяет обработку плохих входов и загрузку начала трейса.
 
 ### Настоящий трейс
 

@@ -1,0 +1,3 @@
+trace,policy,capacity,requests,hits,misses,reference_misses,list_inserts,list_removes,scanned,metadata_writes,evictions
+basic,arc,2,6,2,4,4,7,4,0,1,2
+order,arc,3,8,4,4,4,9,5,0,0,1
