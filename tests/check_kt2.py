@@ -10,7 +10,11 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "tests/data"
 COUNTERS = ("list_inserts", "list_removes", "scanned", "metadata_writes", "evictions")
-EVICTIONS = {"lru": {4: "2", 6: "3"}, "sieve": {4: "2", 6: "3"}, "arc": {4: "2", 6: "1"}}
+EVICTIONS = {
+    "lru": {4: "2", 6: "3"},
+    "sieve": {4: "2", 6: "3"},
+    "arc": {4: "2", 6: "1"},
+}
 
 
 def run(command, log, cwd):
@@ -36,7 +40,8 @@ def basic_operations(rows, policy):
             "list_inserts": fixture[f"{policy}_list_insert"],
             "list_removes": fixture[f"{policy}_list_remove"],
             "scanned": fixture.get(f"{policy}_scan", "0"),
-            "metadata_writes": fixture.get(f"{policy}_bit_write") or fixture.get(f"{policy}_target_write", "0"),
+            "metadata_writes": (fixture.get(f"{policy}_bit_write")
+                                or fixture.get(f"{policy}_target_write", "0")),
             "evictions": str(int(bool(victim))),
         }
         if row != want:
@@ -72,7 +77,8 @@ def main():
     parser.add_argument("--output", type=Path, help="directory for logs and the summary CSV")
     args = parser.parse_args()
     policy = args.policy
-    cache_class = args.cache_class or {"lru": "LruCache", "sieve": "SieveCache", "arc": "ArcCache"}[policy]
+    cache_class = args.cache_class or {
+        "lru": "LruCache", "sieve": "SieveCache", "arc": "ArcCache"}[policy]
     output = (args.output or ROOT / "nis/checkpoints/02-results" / policy).resolve()
     output.mkdir(parents=True, exist_ok=True)
     summary = output / "summary.csv"

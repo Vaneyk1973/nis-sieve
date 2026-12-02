@@ -34,6 +34,8 @@ def main():
     policy = args.policy
     output = ROOT / "nis/checkpoints/02-results" / f"{policy}-large"
     output.mkdir(parents=True, exist_ok=True)
+    summary = output / "results.csv"
+    summary.unlink(missing_ok=True)
 
     rows = []
     with tempfile.TemporaryDirectory() as directory:
@@ -49,17 +51,24 @@ def main():
             expected = reference_misses(name, policy)
             result = subprocess.run([binary, trace, *map(str, expected)], text=True,
                                     stdout=subprocess.PIPE, check=True)
-            for row in csv.DictReader(result.stdout.splitlines()):
+            got = list(csv.DictReader(result.stdout.splitlines()))
+            if sorted(int(row["capacity"]) for row in got) != sorted(expected):
+                raise SystemExit(f"{name}: expected one row per capacity {sorted(expected)}, "
+                                 f"got {[row['capacity'] for row in got]}")
+            for row in got:
                 capacity = int(row["capacity"])
                 misses = int(row["misses"])
                 if int(row["requests"]) != REQUESTS or misses != expected[capacity]:
                     raise SystemExit(f"{name} C={capacity}: expected {expected[capacity]} misses, "
                                      f"got {misses} of {row['requests']}")
+                stored = int(row["list_inserts"]) - int(row["list_removes"])
+                if int(row["evictions"]) != max(0, misses - capacity) or not 0 < stored <= 2 * capacity:
+                    raise SystemExit(f"{name} C={capacity}: counters are inconsistent: {row}")
                 rows.append({"trace": name, "policy": policy, **row,
                              "reference_misses": expected[capacity]})
                 print(f"{name} C={capacity}: {misses} misses, matches reference", flush=True)
 
-    with (output / "results.csv").open("w", newline="") as stream:
+    with summary.open("w", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=list(rows[0]), lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)

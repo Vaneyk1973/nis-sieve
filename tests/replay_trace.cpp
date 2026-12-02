@@ -2,10 +2,9 @@
 
 #include <charconv>
 #include <cstdint>
-#include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <iostream>
-#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -25,16 +24,16 @@ auto parse_capacity(std::string_view text) -> std::size_t {
 }
 
 auto replay(const char *path, std::size_t capacity) -> void {
-  std::unique_ptr<std::FILE, decltype(&std::fclose)> file(std::fopen(path, "rb"),
-                                                         &std::fclose);
+  std::ifstream file(path, std::ios::binary);
   if (!file)
     throw std::runtime_error("cannot open trace");
 
   Cache cache(capacity);
-  std::vector<unsigned char> buffer(record_size * 65536);
+  std::vector<char> buffer(record_size * 65536);
   std::uint64_t evictions_before = 0;
   while (true) {
-    const std::size_t read = std::fread(buffer.data(), 1, buffer.size(), file.get());
+    file.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+    const auto read = static_cast<std::size_t>(file.gcount());
     if (read % record_size != 0)
       throw std::runtime_error("trace size is not a multiple of the record size");
     for (std::size_t offset = 0; offset < read; offset += record_size) {
