@@ -5,6 +5,7 @@
 #include <list>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 
@@ -20,9 +21,9 @@ public:
 
 protected:
   auto handle_request(std::string_view id) & -> bool override {
-    if (by_id.contains(id)) {
+    if (const auto found = by_id.find(id); found != by_id.end()) {
       record_metadata_write();
-      by_id[id]->visited = true;
+      found->second->visited = true;
 
       return true;
     }
@@ -51,9 +52,15 @@ protected:
       entries.erase(it);
     }
 
+    auto &entry = entries.emplace_front(CacheEntry{.visited = false, .id = std::string(id)});
+    try {
+      by_id.emplace(entry.id, &entry);
+    } catch (...) {
+      entries.pop_front();
+      throw;
+    }
     record_list_insert();
     record_metadata_write();
-    by_id[id] = &entries.emplace_front(CacheEntry{.visited = false, .id = id});
 
     return false;
   }
@@ -61,12 +68,12 @@ protected:
 private:
   struct CacheEntry {
     bool visited;
-    std::string_view id;
+    std::string id;
   };
 
   size_t cache_size;
 
-  std::unordered_map<std::string_view, CacheEntry *> by_id;
   std::list<CacheEntry> entries;
+  std::unordered_map<std::string_view, CacheEntry *> by_id;
   std::optional<std::list<CacheEntry>::iterator> hand;
 };

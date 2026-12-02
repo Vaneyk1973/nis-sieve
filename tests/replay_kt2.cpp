@@ -43,7 +43,8 @@ auto replay(const std::vector<std::string> &trace, std::size_t capacity) -> void
   for (std::size_t i = 0; i < trace.size(); ++i) {
     const auto before = counters(cache);
     const auto &id = trace[i];
-    const bool hit = cache.request(id);
+    // The binary replay also passes a temporary string as the request ID.
+    const bool hit = cache.request(std::string(id));
     const auto after = counters(cache);
     const bool eviction = !hit && resident.size() == capacity;
     if (cache.get_requests() != i + 1 ||
