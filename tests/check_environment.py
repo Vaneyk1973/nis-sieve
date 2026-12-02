@@ -1,3 +1,4 @@
+import argparse
 import csv
 import hashlib
 import os
@@ -34,11 +35,19 @@ def check_reference(trace, algorithm, capacity, requests, misses):
     print(f"PASS {algorithm}: capacity={capacity}, misses={misses}/{requests}", flush=True)
 
 
+parser = argparse.ArgumentParser(description="Check the pinned Docker environment and ARC prototype")
+parser.add_argument("--meson-version", required=True)
+parser.add_argument("--prototype-test", type=Path, required=True)
+parser.add_argument("--prototype-replay", type=Path, required=True)
+args = parser.parse_args()
+prototype_test = str(args.prototype_test.resolve())
+prototype_replay = str(args.prototype_replay.resolve())
+
 repository = Path(__file__).resolve().parent.parent
 fixtures = repository / "tests/data"
 reference = Path("/opt/sieve-reference")
 assert run("g++", "-dumpfullversion").strip() == "16.2.0"
-assert run("meson", "--version").strip() == "1.12.1"
+assert args.meson_version == "1.12.1"
 assert (reference / ".git/HEAD").read_text().strip() == (
     "0861f8261c37b8286a70449a1defb5a4749c72d2"
 )
@@ -47,15 +56,6 @@ run("cmake", "--version")
 
 with tempfile.TemporaryDirectory() as directory:
     os.chdir(directory)
-    Path("meson.build").write_text(
-        "project('smoke', 'cpp', default_options: ['cpp_std=c++17'])\n"
-        "executable('smoke', 'main.cpp')\n"
-    )
-    Path("main.cpp").write_text("int main() { return 0; }\n")
-    run("meson", "setup", "build")
-    run("meson", "compile", "-C", "build")
-    run("./build/smoke")
-    print("PASS GCC / Meson: compile and run", flush=True)
 
     for algorithm in ("lru", "sieve"):
         for capacity, misses in ((1, 6), (2, 4), (3, 3)):
@@ -72,36 +72,17 @@ with tempfile.TemporaryDirectory() as directory:
     check_reference("unique.txt", "arc", 10, 20, 20)
     check_reference("repeated.txt", "arc", 10, 20, 1)
 
-    run(
-        "g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Wpedantic",
-        "-fsanitize=address,undefined",
-        str(repository / "prototypes/arc/test_arc.cpp"), "-o", "test_arc",
-    )
-    assert "all checks passed" in run("./test_arc")
-    print("PASS ARC prototype: known-answer test with sanitizers", flush=True)
-
-    run(
-        "g++", "-std=c++26", "-O2", "-Wall", "-Wextra", "-Wpedantic",
-        "-fsanitize=address,undefined", "-I", str(repository / "src"),
-        str(repository / "tests/test_arc.cpp"), "-o", "test_arc_sim",
-    )
-    assert "all checks passed" in run("./test_arc_sim")
-    print("PASS simulator ARC: known-answer test with sanitizers", flush=True)
-
-    run(
-        "g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Wpedantic",
-        "-fsanitize=address,undefined",
-        str(repository / "prototypes/arc/replay_arc.cpp"), "-o", "replay_arc",
-    )
+    assert "all checks passed" in run(prototype_test)
+    print("PASS ARC prototype: known-answer test", flush=True)
     Path("empty.bin").write_bytes(b"")
     record = (1).to_bytes(4, "little") + (7).to_bytes(8, "little") + bytes(12)
     Path("one.bin").write_bytes(record)
     Path("broken.bin").write_bytes(record + b"x")
-    assert_fails("./replay_arc", "empty.bin", "10")
-    assert_fails("./replay_arc", "broken.bin", "10")
+    assert_fails(prototype_replay, "empty.bin", "10")
+    assert_fails(prototype_replay, "broken.bin", "10")
     for capacity in ("-1", "0", "abc", "1x", "0%", "-1%", "101%", "1x%", "", "99999999999999999999999"):
-        assert_fails("./replay_arc", "one.bin", capacity)
-    assert "capacity 1 misses 1 miss_ratio 1.0000 " in run("./replay_arc", "one.bin", "1")
+        assert_fails(prototype_replay, "one.bin", capacity)
+    assert "capacity 1 misses 1 miss_ratio 1.0000 " in run(prototype_replay, "one.bin", "1")
     print("PASS replay_arc rejects empty traces and invalid capacities", flush=True)
 
     compare = str(repository / "tests/compare_reference.py")

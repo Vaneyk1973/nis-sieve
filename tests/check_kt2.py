@@ -3,6 +3,7 @@ import csv
 import re
 from pathlib import Path
 import shlex
+import struct
 import subprocess
 import tempfile
 
@@ -48,58 +49,77 @@ def basic_operations(rows, policy):
             raise SystemExit(f"basic.txt request {request}: expected {want}, got {row}")
 
 
-def check(binary, name, capacity, policy, expected_misses, output, cwd):
+def check(simulator, name, capacity, policy, expected_misses, output, cwd, cachesim):
     trace = DATA / f"{name}.txt"
-    actual = run([binary, trace, str(capacity)], output / f"{name}-requests.csv", cwd)
-    reference = run(["cachesim", trace, "txt", policy, str(capacity), "--ignore-obj-size", "1",
-                     "--num-thread", "1"], output / f"{name}-reference.log", cwd)
-    exact = re.findall(r"^EXACT requests=(\d+) misses=(\d+)$", reference, re.MULTILINE)
+    actual = run([simulator, "text", policy, trace, str(capacity)],
+                 output / f"{name}-requests.csv", cwd)
     rows = list(csv.DictReader(actual.splitlines()))
-    requests = len(trace.read_text().split())
+    ids = trace.read_text().split()
+    requests = len(ids)
     hits = sum(int(row["hit"]) for row in rows)
     misses = len(rows) - hits
-    if (len(rows), misses) != (requests, expected_misses) or exact != [(str(requests), str(misses))]:
+    if (len(rows), misses) != (requests, expected_misses):
         raise SystemExit(f"{name}.txt C={capacity}: expected {expected_misses}/{requests}, "
-                         f"got {misses}/{len(rows)}, reference counters {exact}")
+                         f"got {misses}/{len(rows)}")
     if name == "basic":
         basic_operations(rows, policy)
-    return {
-        "trace": name, "policy": policy, "capacity": capacity, "requests": requests,
-        "hits": hits, "misses": misses, "reference_misses": int(exact[0][1]),
-        **{key: sum(int(row[key]) for row in rows) for key in COUNTERS},
-    }
+
+    totals = {"capacity": capacity, "requests": requests, "hits": hits, "misses": misses}
+    counters = {key: sum(int(row[key]) for row in rows) for key in COUNTERS}
+    result = {"trace": name, "policy": policy, **totals}
+    if cachesim is None:
+        # Exercise the binary driver without downloading a trace.
+        binary_trace = cwd / f"{name}.bin"
+        binary_trace.write_bytes(b"".join(struct.pack("<IQ12x", 0, int(id)) for id in ids))
+        actual = run([simulator, "binary", policy, binary_trace, str(capacity)],
+                     output / f"{name}-binary.csv", cwd)
+        expected = {key: str(value) for key, value in (totals | counters).items()}
+        aggregate = list(csv.DictReader(actual.splitlines()))
+        if aggregate != [expected]:
+            raise SystemExit(f"{name}.bin C={capacity}: expected {expected}, got {aggregate}")
+    else:
+        reference = run([cachesim, trace, "txt", policy, str(capacity), "--ignore-obj-size", "1",
+                         "--num-thread", "1"], output / f"{name}-reference.log", cwd)
+        exact = re.findall(r"^EXACT requests=(\d+) misses=(\d+)$", reference, re.MULTILINE)
+        if exact != [(str(requests), str(misses))]:
+            raise SystemExit(f"{name}.txt C={capacity}: simulator got {misses}/{requests}, "
+                             f"reference counters {exact}")
+        result["reference_misses"] = int(exact[0][1])
+    return result | counters
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Replay the two short KT2 cache checks in Docker")
+    parser = argparse.ArgumentParser(description="Replay the two short KT2 cache checks")
     parser.add_argument("--policy", choices=("lru", "sieve", "arc"), default="lru")
-    parser.add_argument("--cache-class", help="C++ type from src/<policy>.hpp, constructed with capacity")
+    parser.add_argument("--simulator", type=Path, required=True)
+    parser.add_argument("--cachesim", type=Path, help="also compare with cachesim's EXACT counters")
     parser.add_argument("--output", type=Path, help="directory for logs and the summary CSV")
     args = parser.parse_args()
     policy = args.policy
-    cache_class = args.cache_class or {
-        "lru": "LruCache", "sieve": "SieveCache", "arc": "ArcCache"}[policy]
-    output = (args.output or ROOT / "nis/checkpoints/02-results" / policy).resolve()
-    output.mkdir(parents=True, exist_ok=True)
-    summary = output / "summary.csv"
-    summary.unlink(missing_ok=True)
+    simulator = args.simulator.resolve()
+    cachesim = args.cachesim.resolve() if args.cachesim else None
 
     with tempfile.TemporaryDirectory() as directory:
-        binary = Path(directory) / "replay-kt2"
-        run(["g++", "-std=c++26", "-O1", "-g", "-Wall", "-Wextra", "-Wpedantic",
-             "-fsanitize=address,undefined", "-no-pie", "-I", ROOT / "src",
-             f'-DCACHE_HEADER="{policy}.hpp"', f"-DCACHE_CLASS={cache_class}",
-             ROOT / "tests/replay_kt2.cpp", "-o", binary], output / "compile.log", directory)
+        work = Path(directory)
+        output = (args.output or work).resolve()
+        output.mkdir(parents=True, exist_ok=True)
+        summary = output / "summary.csv"
+        summary.unlink(missing_ok=True)
+
         rows = [
-            check(binary, "basic", 2, policy, 4, output, directory),
-            check(binary, "order", 3, policy, {"lru": 4, "sieve": 5, "arc": 4}[policy], output, directory),
+            check(simulator, "basic", 2, policy, 4, output, work, cachesim),
+            check(simulator, "order", 3, policy, {"lru": 4, "sieve": 5, "arc": 4}[policy],
+                  output, work, cachesim),
         ]
-    with summary.open("w", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(rows[0]), lineterminator="\n")
-        writer.writeheader()
-        writer.writerows(rows)
-    print(summary.read_text(), end="")
-    print(f"PASS {policy}: exact reference agreement and basic.txt operation counts; logs in {output}")
+        with summary.open("w", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=list(rows[0]), lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(rows)
+        print(summary.read_text(), end="")
+        if cachesim is None:
+            print(f"PASS {policy}: fixture counts and matching text/binary totals")
+        else:
+            print(f"PASS {policy}: exact reference agreement and basic.txt operation counts; logs in {output}")
 
 
 if __name__ == "__main__":

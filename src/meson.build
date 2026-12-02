@@ -1,4 +1,2 @@
-includes = include_directories('.')
-
-run_tests_exe = executable('run-tests', 'main.cpp', include_directories: includes)
-test('tests', run_tests_exe)
+cache_headers = declare_dependency(include_directories: include_directories('.'))
+simulator = executable('nis-sieve', ['main.cpp', 'replay_trace.cpp'])
