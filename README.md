@@ -11,11 +11,12 @@
 - [nis/project.md](nis/project.md): что делаем и какие приняли упрощения
 - [nis/experiment-plan.md](nis/experiment-plan.md): план эксперимента
 - [nis/checkpoints/01.md](nis/checkpoints/01.md): отчёт по КТ1
+- [nis/checkpoints/02.md](nis/checkpoints/02.md): отчёт по КТ2 и результаты прогона SIEVE
 - [nis/checkpoints/01-results](nis/checkpoints/01-results): сохранённые результаты проверок
 - [prototypes/arc](prototypes/arc): прототип ARC и его тесты
 - [tests](tests): сценарии проверок и маленькие входы
 
-Подготовлены каркас общего симулятора, политики LRU и ARC. Реализация SIEVE ещё в работе.
+Реализованы SIEVE, LRU и ARC на общем интерфейсе. Короткий сквозной сценарий КТ2 работает на SIEVE.
 
 ## Запуск
 
@@ -45,10 +46,10 @@ docker run --rm -it --user "$(id -u):$(id -g)" \
 ```sh
 docker run --rm --network none --user "$(id -u):$(id -g)" \
   --mount "type=bind,src=$PWD,dst=/workspace" \
-  nis-sieve:dev python3 tests/check_kt2.py --policy lru
+  nis-sieve:dev python3 tests/check_kt2.py --policy sieve
 ```
 
-Результаты сохраняются в `nis/checkpoints/02-results/lru/`. `*-requests.csv` содержит счётчики на каждый запрос, `*-reference.log` — вывод эталона, `summary.csv` — сводку успешного прогона. Для SIEVE и ARC используйте `--policy sieve` и `--policy arc`. Проверка ожидает `SieveCache` из `src/sieve.hpp` с конструктором от ёмкости и интерфейсом `BaseWebCache`. Если класс назван иначе, передайте его имя через `--cache-class`. Идентификаторы вытесненных объектов восстанавливаются независимым повтором коротких префиксов, который не меняет счётчики основного запуска. Драйвер предназначен для коротких проверок и принимает до 64 запросов.
+Результаты сохраняются в [`nis/checkpoints/02-results/sieve/`](nis/checkpoints/02-results/sieve). `*-requests.csv` содержит счётчики на каждый запрос, `*-reference.log` — вывод эталона, `summary.csv` — сводку успешного прогона. Для LRU и ARC используйте `--policy lru` и `--policy arc`. Идентификаторы вытесненных объектов восстанавливаются независимыми повторами коротких префиксов без изменения счётчиков основного запуска. Драйвер принимает до 64 запросов.
 
 ### Политики симулятора на больших трейсах
 
